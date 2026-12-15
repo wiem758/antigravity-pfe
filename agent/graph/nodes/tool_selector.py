@@ -16,6 +16,8 @@ INTENT_TO_TOOL = {
     "debit":     "create_debit",
     "credit":    "create_credit",
     "transfert": "create_transfert",
+    "bank_accounts": "get_comptes_bancaires",
+    "bank_account_balance": "get_comptes_bancaires",
     "list":      "list_transactions",
     "info":      "get_caisses",
 }
@@ -51,15 +53,19 @@ def extract_params(state: dict) -> dict:
     tool_name = INTENT_TO_TOOL.get(intent)
 
     # Pas d'outil pour ces intents → synthèse directe
-    if not tool_name or intent in ("info",):
+    if not tool_name or intent in ("info", "bank_accounts", "bank_account_balance"):
+        if intent == "bank_account_balance":
+            last_user_msg = _last_user_message(state)
+            bank_name = _extract_bank_name(last_user_msg)
+            return {
+                **state,
+                "tool_name": tool_name,
+                "tool_params": {"bank_name": bank_name} if bank_name else {},
+            }
         return {**state, "tool_name": tool_name or "get_caisses", "tool_params": {}}
 
     # Récupérer le dernier message utilisateur
-    last_user_msg = ""
-    for m in reversed(state["messages"]):
-        if m["role"] == "user":
-            last_user_msg = m["content"]
-            break
+    last_user_msg = _last_user_message(state)
 
     today = date.today().isoformat()
     llm   = gemini_client.get_llm()
@@ -74,12 +80,58 @@ def extract_params(state: dict) -> dict:
         raw = response.content.strip()
         raw = raw.replace("```json", "").replace("```", "").strip()
         params = json.loads(raw)
+        if not isinstance(params, dict):
+            raise ValueError("Les paramètres extraits doivent être un objet JSON.")
+        params = _sanitize_params(intent, params)
 
     except Exception:
         # Fallback : paramètres minimaux selon l'intent
         params = _fallback_params(intent, last_user_msg, today)
 
     return {**state, "tool_name": tool_name, "tool_params": params}
+
+
+def _last_user_message(state: dict) -> str:
+    for message in reversed(state.get("messages", [])):
+        if message.get("role") == "user":
+            return message.get("content", "")
+    return ""
+
+
+def _extract_bank_name(message: str) -> str:
+    """Extrait le nom qui suit la formulation de demande de solde."""
+    import re
+
+    name = message.strip().rstrip(" ?.!;,")
+    name = re.sub(
+        r"^(?:quel est|c'est quoi|donne(?:-moi)?|indique(?:-moi)?|"
+        r"what is|what's|show me)\s+",
+        "",
+        name,
+        flags=re.IGNORECASE,
+    )
+    name = re.sub(
+        r"^(?:le\s+)?solde\s+(?:(?:du|de la|de l['’]|de)\s+)?"
+        r"(?:(?:compte bancaire|compte)\s+)?",
+        "",
+        name,
+        flags=re.IGNORECASE,
+    )
+    return name.strip(" \t\r\n?!.;,")
+
+
+def _sanitize_params(intent: str, params: dict) -> dict:
+    """N'autorise que les champs attendus avant leur transmission au MCP."""
+    allowed = {
+        "debit": {"caisse_id", "montant", "mode_paiement", "date_reglement", "etat", "devise"},
+        "credit": {"caisse_id", "montant", "mode_paiement", "date_reglement", "etat", "devise"},
+        "transfert": {"source_id", "destination_id", "montant", "devise", "date_transfert"},
+        "list": {"date_debut", "date_fin", "caisse_id", "limit"},
+    }.get(intent, set())
+    clean = {key: value for key, value in params.items() if key in allowed}
+    if intent == "transfert" and clean.get("source_id") == clean.get("destination_id"):
+        raise ValueError("La caisse source et la caisse destination doivent être différentes.")
+    return clean
 
 
 def _fallback_params(intent: str, message: str, today: str) -> dict:

@@ -15,13 +15,14 @@
 #       ↓
 #   Réponse naturelle dans la langue de l'utilisateur
 
-import os
 import httpx
 from datetime import date
 from typing import Optional
 
-MCP_URL = os.getenv("MCP_SERVER_URL", "http://localhost:8001")
-MCP_KEY = os.getenv("MCP_API_KEY",    "dev-secret-key")
+from mcp_server.config import settings
+
+MCP_URL = settings.MCP_SERVER_URL
+MCP_KEY = settings.MCP_API_KEY
 HEADERS = {"X-API-Key": MCP_KEY, "Content-Type": "application/json"}
 TODAY   = date.today().isoformat()
 

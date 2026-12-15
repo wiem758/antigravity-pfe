@@ -1,12 +1,13 @@
 # mcp_server/middleware/auth.py
 # Vérification de la clé API dans l'en-tête X-API-Key.
 
-import os
 from fastapi import Security, HTTPException, status
 from fastapi.security.api_key import APIKeyHeader
 
+from mcp_server.config import settings
+
 API_KEY_HEADER = APIKeyHeader(name="X-API-Key", auto_error=False)
-VALID_KEY      = os.getenv("MCP_API_KEY", "dev-secret-key")
+VALID_KEY = settings.MCP_API_KEY
 
 
 async def verify_api_key(api_key: str = Security(API_KEY_HEADER)) -> str:

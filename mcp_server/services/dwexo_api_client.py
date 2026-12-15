@@ -1,82 +1,193 @@
-# mcp_server/services/dwexo_api_client.py
-#
-# Client HTTP vers l'API DWEXO réelle (cloud.dwexo.com).
-# En dev sans DWEXO_API_URL configuré, les services utilisent des données mock.
-# En prod : définir DWEXO_API_URL et DWEXO_API_KEY dans .env
-
 import os
 import httpx
-from typing import Any, Optional
-
-DWEXO_API_URL = os.getenv("DWEXO_API_URL", "")
-DWEXO_API_KEY = os.getenv("DWEXO_API_KEY", "")
+from typing import Any
 
 
-def is_live_api() -> bool:
-    return bool(DWEXO_API_URL and DWEXO_API_KEY)
+class DwexoClient:
+
+    def __init__(self):
+        self.base_url = os.getenv(
+            "DWEXO_API_URL",
+            ""
+        ).rstrip("/")
+
+        self.token = os.getenv(
+            "DWEXO_API_KEY",
+            ""
+        )
+
+        self.timeout = 30.0
+
+    # =========================================================
+    # HEADERS
+    # =========================================================
+
+    def _headers(self, has_files: bool = False) -> dict:
+
+        headers = {
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "application/json",
+        }
+
+        # Avec multipart/form-data, httpx doit créer
+        # automatiquement le Content-Type
+        if not has_files:
+            headers["Content-Type"] = "application/json"
+
+        return headers
+
+    # =========================================================
+    # VERIFICATION
+    # =========================================================
+
+    def is_configured(self) -> bool:
+
+        return bool(
+            self.base_url
+            and self.token
+        )
+
+    # =========================================================
+    # REQUEST
+    # =========================================================
+
+    async def request(
+        self,
+        method: str,
+        endpoint: str,
+        json_data: dict | None = None,
+        params: dict | None = None,
+        files: Any = None,
+    ):
+
+        if not self.is_configured():
+
+            raise RuntimeError(
+                "DWEXO_API_URL et DWEXO_API_KEY "
+                "doivent être configurés."
+            )
+
+        url = (
+            f"{self.base_url}/"
+            f"{endpoint.lstrip('/')}"
+        )
+
+        headers = self._headers(
+            has_files=files is not None
+        )
+
+        async with httpx.AsyncClient(
+            timeout=self.timeout
+        ) as client:
+
+            response = await client.request(
+                method=method,
+                url=url,
+                headers=headers,
+                params=params,
+                json=json_data,
+                files=files,
+            )
+
+        try:
+            data = response.json()
+
+        except Exception:
+            data = response.text
+
+        return response, data
+
+    # =========================================================
+    # GET
+    # =========================================================
+
+    async def get(
+        self,
+        endpoint: str,
+        params: dict | None = None,
+    ):
+
+        return await self.request(
+            method="GET",
+            endpoint=endpoint,
+            params=params,
+        )
+
+    # =========================================================
+    # POST
+    # =========================================================
+
+    async def post(
+        self,
+        endpoint: str,
+        json_data: dict | None = None,
+        params: dict | None = None,
+        files: Any = None,
+    ):
+
+        return await self.request(
+            method="POST",
+            endpoint=endpoint,
+            json_data=json_data,
+            params=params,
+            files=files,
+        )
+
+    # =========================================================
+    # PUT
+    # =========================================================
+
+    async def put(
+        self,
+        endpoint: str,
+        json_data: dict | None = None,
+        params: dict | None = None,
+    ):
+
+        return await self.request(
+            method="PUT",
+            endpoint=endpoint,
+            json_data=json_data,
+            params=params,
+        )
+
+    # =========================================================
+    # PATCH
+    # =========================================================
+
+    async def patch(
+        self,
+        endpoint: str,
+        json_data: dict | None = None,
+        params: dict | None = None,
+    ):
+
+        return await self.request(
+            method="PATCH",
+            endpoint=endpoint,
+            json_data=json_data,
+            params=params,
+        )
+
+    # =========================================================
+    # DELETE
+    # =========================================================
+
+    async def delete(
+        self,
+        endpoint: str,
+        params: dict | None = None,
+    ):
+
+        return await self.request(
+            method="DELETE",
+            endpoint=endpoint,
+            params=params,
+        )
 
 
-async def call_dwexo(
-    method: str,
-    path: str,
-    json_body: Optional[dict] = None,
-    params: Optional[dict] = None,
-) -> Optional[dict]:
-    """Appelle l'API DWEXO réelle. Retourne None si non configurée."""
-    if not is_live_api():
-        return None
+# =============================================================
+# INSTANCE UNIQUE
+# =============================================================
 
-    headers = {
-        "Authorization": f"Bearer {DWEXO_API_KEY}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
-    url = f"{DWEXO_API_URL.rstrip('/')}{path}"
-
-    async with httpx.AsyncClient(timeout=30) as client:
-        if method == "GET":
-            resp = await client.get(url, headers=headers, params=params)
-        elif method == "POST":
-            resp = await client.post(url, headers=headers, json=json_body)
-        elif method == "PATCH":
-            resp = await client.patch(url, headers=headers, json=json_body)
-        elif method == "DELETE":
-            resp = await client.delete(url, headers=headers)
-        else:
-            raise ValueError(f"Méthode HTTP inconnue : {method}")
-
-        resp.raise_for_status()
-        return resp.json()
-
-
-def call_dwexo_sync(
-    method: str,
-    path: str,
-    json_body: Optional[dict] = None,
-    params: Optional[dict] = None,
-) -> Optional[Any]:
-    """Version synchrone pour les services FastAPI."""
-    if not is_live_api():
-        return None
-
-    headers = {
-        "Authorization": f"Bearer {DWEXO_API_KEY}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
-    url = f"{DWEXO_API_URL.rstrip('/')}{path}"
-
-    with httpx.Client(timeout=30) as client:
-        if method == "GET":
-            resp = client.get(url, headers=headers, params=params)
-        elif method == "POST":
-            resp = client.post(url, headers=headers, json=json_body)
-        elif method == "PATCH":
-            resp = client.patch(url, headers=headers, json=json_body)
-        elif method == "DELETE":
-            resp = client.delete(url, headers=headers)
-        else:
-            raise ValueError(f"Méthode HTTP inconnue : {method}")
-
-        resp.raise_for_status()
-        return resp.json()
+dwexo_client = DwexoClient()

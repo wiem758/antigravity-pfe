@@ -8,6 +8,10 @@ class ToolResult(BaseModel):
     error:   Optional[str]  = None
     total:   int            = 0
 
+    def to_dict(self) -> dict[str, Any]:
+        """Return the response shape expected by the MCP routers."""
+        return self.model_dump(mode="json")
+
 class PaginatedResponse(BaseModel):
     items:     List[Any]
     total:     int

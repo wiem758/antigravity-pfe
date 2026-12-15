@@ -6,17 +6,18 @@
 #
 # Lancer : python mcp_server/server.py
 
-import os
 import httpx
 from datetime import date
 from mcp.server.fastmcp import FastMCP
+
+from mcp_server.config import settings
 
 # Créer le serveur MCP
 mcp = FastMCP("DWEXO Finance Assistant")
 
 # URL du serveur MCP HTTP (pas l'API agent)
-MCP_URL = os.getenv("MCP_SERVER_URL", "http://localhost:8001")
-MCP_KEY = os.getenv("MCP_API_KEY", "dev-secret-key")
+MCP_URL = settings.MCP_SERVER_URL
+MCP_KEY = settings.MCP_API_KEY
 API_BASE = f"{MCP_URL.rstrip('/')}/tools"
 HEADERS = {"X-API-Key": MCP_KEY}
 

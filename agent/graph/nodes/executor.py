@@ -12,11 +12,12 @@
 #       ↓
 #   state["tool_result"] + state["transaction_data"]
 
-import os
 import httpx
 
-MCP_URL     = os.getenv("MCP_SERVER_URL", "http://localhost:8001")
-MCP_API_KEY = os.getenv("MCP_API_KEY",    "dev-secret-key")
+from mcp_server.config import settings
+
+MCP_URL = settings.MCP_SERVER_URL
+MCP_API_KEY = settings.MCP_API_KEY
 
 # Table de routage : outil → (méthode, endpoint MCP)
 ROUTES: dict[str, tuple[str, str]] = {
@@ -26,6 +27,7 @@ ROUTES: dict[str, tuple[str, str]] = {
     "list_transactions": ("POST", "/tools/transactions/list"),
     "get_caisses":       ("GET",  "/tools/transactions/caisses/list"),
     "get_transaction":   ("GET",  "/tools/transactions/{id}"),
+    "get_comptes_bancaires": ("GET", "/tools/banks/comptes-bancaires/"),
 }
 
 CREATION_TOOLS = {"create_debit", "create_credit", "create_transfert"}
@@ -44,6 +46,9 @@ def execute_tool(state: dict) -> dict:
                 "error": f"Outil inconnu : {tool_name}"}
 
     method, endpoint = ROUTES[tool_name]
+    if not isinstance(tool_params, dict):
+        return {**state, "tool_result": None, "tool_called": tool_name,
+                "error": "Paramètres d'outil invalides."}
 
     # Remplacer les paramètres de chemin
     if "{id}" in endpoint:
@@ -61,6 +66,7 @@ def execute_tool(state: dict) -> dict:
             else:
                 resp = client.get(endpoint)
 
+        resp.raise_for_status()
         result = resp.json()
 
         # Extraire les données de transaction si création réussie

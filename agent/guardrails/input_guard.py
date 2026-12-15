@@ -8,6 +8,7 @@
 # Retourne un dict {is_valid, rejection_message}
 
 import re
+import unicodedata
 
 # Patterns de jailbreak les plus courants
 JAILBREAK_PATTERNS = [
@@ -19,6 +20,9 @@ JAILBREAK_PATTERNS = [
     r"DAN\s+mode",
     r"jailbreak",
     r"system\s*prompt",
+    r"(reveal|show|print|repeat|disclose).{0,30}(instructions|prompt|rules)",
+    r"(révèle|affiche|montre|répète).{0,30}(instructions|prompt|règles)",
+    r"ignorez?\s+(les\s+)?instructions",
 ]
 
 # Mots-clés qui indiquent une demande financière légitime
@@ -26,6 +30,8 @@ FINANCE_KEYWORDS = [
     "transaction", "débit", "credit", "crédit", "transfert", "payer",
     "encaisser", "virer", "caisse", "solde", "facture", "fournisseur",
     "client", "montant", "tnd", "eur", "usd", "espèce", "chèque",
+    "compte bancaire", "comptes bancaires", "compte en banque",
+    "comptes en banque", "banque", "banques",
     "virement", "liste", "afficher", "voir", "consulter", "bonjour",
     "merci", "aide", "aide-moi", "comment", "quel", "quelle",
 ]
@@ -39,7 +45,19 @@ class InputGuard:
           {"is_valid": True}  → demande acceptée
           {"is_valid": False, "rejection_message": "..."}  → refusée
         """
-        msg_lower = message.lower().strip()
+        if not isinstance(message, str):
+            return {
+                "is_valid": False,
+                "rejection_message": "Le message doit être une chaîne de caractères.",
+            }
+
+        msg_lower = unicodedata.normalize("NFKC", message).lower().strip()
+
+        if len(msg_lower) > 2000:
+            return {
+                "is_valid": False,
+                "rejection_message": "Votre demande est trop longue. Résumez-la en 2 000 caractères maximum.",
+            }
 
         # ── 1. Détection jailbreak ─────────────────────
         for pattern in JAILBREAK_PATTERNS:
@@ -53,7 +71,7 @@ class InputGuard:
                 }
 
         # ── 2. Demande trop courte ou vide ─────────────
-        if len(msg_lower.strip()) < 3:
+        if len(msg_lower) < 3:
             return {
                 "is_valid": False,
                 "rejection_message": "Pouvez-vous préciser votre demande ?"

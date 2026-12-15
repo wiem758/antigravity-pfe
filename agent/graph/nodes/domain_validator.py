@@ -3,7 +3,10 @@
 # NŒUD 2 — Valide que l'intent est dans le périmètre DWEXO.
 # Si hors-scope → domain_valid=False + message de refus prêt.
 
-ALLOWED_INTENTS = {"debit", "credit", "transfert", "list", "info"}
+ALLOWED_INTENTS = {
+    "debit", "credit", "transfert", "bank_accounts",
+    "bank_account_balance", "list", "info",
+}
 
 REFUSAL_MESSAGES = {
     "hors-scope": (

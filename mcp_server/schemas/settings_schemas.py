@@ -1,53 +1,29 @@
-# mcp_server/schemas/settings_schemas.py
-# Modèles Paramètres DWEXO : Banques, Caisses, Catégories de dépenses
-
 from pydantic import BaseModel, Field
 from typing import Optional
-from enum import Enum
 
 
-class Devise(str, Enum):
-    TND = "TND"
-    EUR = "EUR"
-    USD = "USD"
+class BanqueFilter(BaseModel):
+    search: Optional[str] = None
+    page: int = Field(default=0, ge=0)
+    page_size: int = Field(default=20, ge=1, le=100)
 
 
-class BankSettingCreate(BaseModel):
-    banque: str = Field(..., description="Nom de la banque")
-    rib: Optional[str] = None
-    iban: Optional[str] = None
-    bic: Optional[str] = None
-    devise: Devise = Devise.TND
+class CaisseFilter(BaseModel):
+    search: Optional[str] = None
+    page: int = Field(default=0, ge=0)
+    page_size: int = Field(default=20, ge=1, le=100)
 
 
-class BankSettingUpdate(BaseModel):
-    banque: Optional[str] = None
-    rib: Optional[str] = None
-    iban: Optional[str] = None
-    bic: Optional[str] = None
-    devise: Optional[Devise] = None
+class CategorieDepenseFilter(BaseModel):
+    search: Optional[str] = None
+    page: int = Field(default=0, ge=0)
+    page_size: int = Field(default=20, ge=1, le=100)
 
 
-class FundSettingCreate(BaseModel):
-    nom: str
-    responsable: Optional[str] = None
-    type_caisse: str = "GENERAL"
-    statut: str = "OPEN"
-    parent: Optional[str] = None
-
-
-class FundSettingUpdate(BaseModel):
-    nom: Optional[str] = None
-    responsable: Optional[str] = None
-    type_caisse: Optional[str] = None
-    statut: Optional[str] = None
-    parent: Optional[str] = None
-
-
-class ExpenseCategoryCreate(BaseModel):
-    nom: str
-    description: Optional[str] = None
-
-
-class SettingsSearchFilter(BaseModel):
-    recherche: Optional[str] = Field(None, description="Recherche rapide")
+class SettingsResponse(BaseModel):
+    success: bool = True
+    message: Optional[str] = None
+    data: list[dict] = []
+    total: int = 0
+    page: int = 0
+    page_size: int = 20

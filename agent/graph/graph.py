@@ -1,55 +1,106 @@
-# agent/graph/graph.py
-#
-# Construit et compile le graphe LangGraph.
-# Appelé une seule fois au démarrage de l'API.
-#
-# GRAPHE :
-#   START → classify_intent → validate_domain
-#                                  ↓ valid          ↓ invalide
-#                            extract_params      synthesize → END
-#                                  ↓ tool trouvé   ↓ pas d'outil
-#                            execute_tool        synthesize → END
-#                                  ↓
-#                            synthesize → END
+import asyncio
 
-from langgraph.graph import StateGraph, END
-from agent.graph.state import TransactionState
-from agent.graph.nodes.intent_classifier import classify_intent
-from agent.graph.nodes.domain_validator  import validate_domain
-from agent.graph.nodes.tool_selector     import extract_params
-from agent.graph.nodes.executor          import execute_tool
-from agent.graph.nodes.synthesizer       import synthesize
+from langgraph.graph import StateGraph, START
+from langgraph.prebuilt import ToolNode, tools_condition
+from langchain_core.messages import HumanMessage, SystemMessage
 
+from agent.graph.state import AgentState
+from agent.llm.gemini import llm
 
-def _route_domain(state: dict) -> str:
-    """Après validate_domain : valid → extract_params, invalide → synthesize."""
-    return "extract_params" if state.get("domain_valid") else "synthesize"
+from agent.tools.priorite_tools import (
+    recuperer_factures,
+    recuperer_historique_fournisseur,
+    classer_factures,
+)
+
+# 1. Déclarer les outils disponibles
+tools = [
+    recuperer_factures,
+    recuperer_historique_fournisseur,
+    classer_factures,
+]
+
+# 2. Donner les outils à Gemini
+llm_with_tools = llm.bind_tools(tools)
 
 
-def _route_extract(state: dict) -> str:
-    """Après extract_params : outil trouvé → execute_tool, sinon → synthesize."""
-    return "execute_tool" if state.get("tool_name") else "synthesize"
+# 3. Nœud qui communique avec Gemini
+SYSTEM_PROMPT = """Tu es l'agent DWEXO de consultation et de priorisation des factures.
+Utilise les outils pour consulter les factures enregistrées et l'historique
+disponible d'un fournisseur. Pour classer une facture, tu dois avoir son
+facture_id ainsi que le contexte fournisseur, trésorerie, conditions et
+obligations. Si une donnée manque, demande-la à l'utilisateur; ne l'invente
+jamais. Passe les données connues à classer_factures sous forme d'un objet JSON
+DemandeClassification valide. Tu peux lire et classer les factures, mais tu ne
+peux ni modifier une facture ni effectuer un paiement."""
 
 
-def build_graph():
-    """Construit et retourne le graphe LangGraph compilé."""
-    g = StateGraph(TransactionState)
+async def assistant_node(state: AgentState):
 
-    # Nœuds
-    g.add_node("classify_intent", classify_intent)
-    g.add_node("validate_domain", validate_domain)
-    g.add_node("extract_params",  extract_params)
-    g.add_node("execute_tool",    execute_tool)
-    g.add_node("synthesize",      synthesize)
+    messages = state.get("messages", [])
 
-    # Transitions
-    g.set_entry_point("classify_intent")
-    g.add_edge("classify_intent", "validate_domain")
-    g.add_conditional_edges("validate_domain", _route_domain,
-                            {"extract_params": "extract_params", "synthesize": "synthesize"})
-    g.add_conditional_edges("extract_params", _route_extract,
-                            {"execute_tool": "execute_tool", "synthesize": "synthesize"})
-    g.add_edge("execute_tool", "synthesize")
-    g.add_edge("synthesize", END)
+    if not messages:
+        messages = [
+            HumanMessage(content=state["user_message"])
+        ]
 
-    return g.compile()
+    response = await llm_with_tools.ainvoke(messages)
+
+    return {
+        "messages": [response]
+    }
+
+
+# 4. Nœud d'exécution des outils
+tool_node = ToolNode(tools)
+
+
+# 5. Construire le graphe
+builder = StateGraph(AgentState)
+
+builder.add_node("assistant", assistant_node)
+builder.add_node("tools", tool_node)
+
+builder.add_edge(START, "assistant")
+
+# Gemini décide s'il doit appeler un outil ou terminer
+builder.add_conditional_edges(
+    "assistant",
+    tools_condition,
+)
+
+builder.add_edge("tools", "assistant")
+
+# 6. Compiler le graphe
+graph = builder.compile()
+
+
+async def arun_agent(user_message: str):
+    """Exécute le graphe avec ses outils asynchrones d'accès aux factures."""
+    messages = [SystemMessage(content=SYSTEM_PROMPT)]
+    messages.append(HumanMessage(content=user_message))
+
+    result = await graph.ainvoke({
+        "user_message": user_message,
+        "messages": messages,
+        "tool_results": [],
+        "final_response": None,
+    })
+
+    last_message = result["messages"][-1]
+
+    return {
+        "response": last_message.content
+    }
+
+
+def run_agent(user_message: str):
+    """Point d'entrée synchrone pour les scripts locaux."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(arun_agent(user_message))
+    raise RuntimeError(
+        "run_agent ne peut pas être appelé depuis une boucle asyncio active; "
+        "utilisez await arun_agent(...)."
+    )

@@ -9,8 +9,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 import os
 
-from api.services.gemini_service import call_gemini as gemini_call
-from agent.services.dwexo_service import execute as dwexo_execute
+from agent.graph.graph import build_graph
 
 load_dotenv()
 
@@ -18,6 +17,7 @@ router = APIRouter(tags=["Chat"])
 
 _PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "finance_agent.txt"
 SYSTEM_PROMPT = _PROMPT_PATH.read_text(encoding="utf-8") if _PROMPT_PATH.exists() else ""
+_GRAPH = build_graph()
 
 # Mémoire conversationnelle en session
 _SESSIONS: dict[str, list] = {}
@@ -36,10 +36,6 @@ class ChatResponse(BaseModel):
     success: bool = True
 
 
-def call_gemini(history: list, user_message: str) -> dict:
-    return gemini_call(history, user_message, SYSTEM_PROMPT)
-
-
 @router.post("/chat", response_model=ChatResponse)
 async def chat(req: ChatRequest) -> ChatResponse:
     if req.session_id not in _SESSIONS:
@@ -47,23 +43,28 @@ async def chat(req: ChatRequest) -> ChatResponse:
     history = _SESSIONS[req.session_id]
 
     try:
-        # 1. Gemini analyse l'intention et extrait les paramètres
-        gemini_result = call_gemini(history, req.message)
-        action = gemini_result.get("action", "unknown")
-        langue = gemini_result.get("langue", "fr")
-        params = gemini_result.get("params") or {}
+        initial_state = {
+            "messages": [*history, {"role": "user", "content": req.message}],
+            "session_id": req.session_id,
+            "input_valid": None,
+            "input_rejection": None,
+            "intent": None,
+            "domain_valid": None,
+            "rejection_reason": None,
+            "tool_name": None,
+            "tool_params": None,
+            "tool_result": None,
+            "transaction_data": None,
+            "tool_called": None,
+            "error": None,
+            "response": None,
+            "plan": [],
+        }
+        result = _GRAPH.invoke(initial_state)
+        response_text = result.get("response") or "Je n'ai pas pu traiter cette demande."
+        action = result.get("tool_called")
 
-        # 2. Exécution via MCP (dwexo_service)
-        result = await dwexo_execute(action, params, langue)
-
-        response_text = result.get("response", "")
-        if not response_text and action == "unknown":
-            response_text = gemini_result.get(
-                "message_utilisateur",
-                "Je suis votre assistant financier DWEXO. Comment puis-je vous aider ?",
-            )
-
-        # 3. Sauvegarder l'historique
+        # Conserver uniquement les échanges utiles à la mémoire conversationnelle.
         history.append({"role": "user", "content": req.message})
         history.append({"role": "assistant", "content": response_text})
         if len(history) > 20:
@@ -74,8 +75,8 @@ async def chat(req: ChatRequest) -> ChatResponse:
             response=response_text,
             session_id=req.session_id,
             transaction_data=result.get("transaction_data"),
-            tool_called=action if action != "unknown" else None,
-            success=result.get("success", True),
+            tool_called=action,
+            success=not bool(result.get("error")),
         )
 
     except Exception as e:
